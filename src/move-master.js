@@ -7,130 +7,132 @@
 //
 // ### Example
 // ```js
-// MoveMaster({
+// const instance = MoveMaster({
 //     target: document.querySelector('#logo'),
-//     options: document.body,
 //     hook: document.querySelector('#button')
 // });
+// instance.destroy(); // turn moving off
 // ```
 
-(function (root) {
+(function (root, factory) {
     'use strict';
 
-    function applyStyles($element, styles) {
-        for (var rule in styles) {
-            if (styles.hasOwnProperty(rule)) {
-                $element.style[rule] = styles[rule];
-            }
-        }
+    var MoveMaster = factory();
+
+    if (typeof module === 'object' && module.exports) {
+        // CommonJS and bundlers (webpack, Vite, ...).
+        module.exports = MoveMaster;
+    } else if (typeof root.define === 'function' && root.define.amd) {
+        root.define('MoveMaster', [], function () {
+            return MoveMaster;
+        });
+    } else {
+        // `<script>` tag.
+        root.MoveMaster = MoveMaster;
+    }
+}(typeof window === 'undefined' ? {} : window, function () {
+    'use strict';
+
+    var MAIN_BUTTON = 0;
+
+    function isElement(value) {
+        return Boolean(value) && value.nodeType === 1;
+    }
+
+    // Read the current `left` / `top` of the element in pixels.
+    function readPosition($element) {
+        var view = $element.ownerDocument.defaultView;
+        var style = view.getComputedStyle($element, null);
+        return {
+            left: parseInt(style.getPropertyValue('left'), 10) || 0,
+            top: parseInt(style.getPropertyValue('top'), 10) || 0
+        };
     }
 
     /**
-     * Apply moving to any HTMLElement.
+     * Make any element movable with a mouse, pen or finger.
      *
      * @param {Object} options
-     * @param {HTMLElement} options.target Indicated element to move.
-     * @param {HTMLElement} [options.parent=document.body] Wrapper of indicated
-     *      element.
-     * @param {HTMLElement} [options.hook=options.target] Additional hooker
-     *      which moves main object.
-     *
-     * @constructor
-     * @throws When params object in options object is not instance of HTMLElement.
+     * @param {HTMLElement} options.target Element to move.
+     * @param {HTMLElement} [options.hook=options.target] Element to grab
+     *      (e.g. a title bar). Defaults to the target itself.
+     * @param {HTMLElement} [options.parent] Ignored, kept for compatibility
+     *      with version 2.
+     * @returns {{ destroy: Function }} Call `destroy()` to turn moving off.
+     * @throws When `target` is not an HTML element.
      */
     function MoveMaster(options) {
-        if (!(options.target instanceof root.HTMLElement)) {
+        var settings = options || {};
+
+        if (!isElement(settings.target)) {
             throw new Error('MoveMaster: Expected `target` as instance of HTMLElement.');
         }
 
-        var $element = options.target;
-        var parent = options.parent || root.document.body;
-        var hook = options.hook || $element;
+        var $element = settings.target;
+        var $hook = isElement(settings.hook) ? settings.hook : $element;
+        var $document = $element.ownerDocument;
+        var view = $document.defaultView;
+        var fixed = view.getComputedStyle($element, null)
+            .getPropertyValue('position') === 'fixed';
 
-        var left = 0;
-        var top = 0;
-        var position = isPositionFixed() ? 'fixed' : 'absolute';
-
-        // Disable draggable.
+        $element.style.position = fixed ? 'fixed' : 'absolute';
         $element.draggable = false;
+        // Let touch moves drag the element instead of scrolling the page.
+        $hook.style.touchAction = 'none';
 
-        // Check that event target is our element or hooker.
-        function isTarget(evt) {
-            return evt.target === $element || evt.target === hook;
-        }
-
-        // Check initial position CSS property
-        function isPositionFixed() {
-            var st = root.getComputedStyle($element, null);
-            return st.getPropertyValue('position') === 'fixed';
-        }
-
-        // Load CSS properties: left, top.
-        function loadPosition() {
-            var st = root.getComputedStyle($element, null);
-            left = parseInt(st.getPropertyValue('left'), 10) || 0;
-            top = parseInt(st.getPropertyValue('top'), 10) || 0;
-        }
-
-        applyStyles($element, {
-            position: position
-        });
-
-        // Handler call when user run `mousedown` event in parent element.
-        hook.addEventListener('mousedown', function (evt) {
-            if (!isTarget(evt)) {
+        function start(evt) {
+            if (evt.button !== MAIN_BUTTON || !$hook.contains(evt.target)) {
                 return;
             }
 
-            var mouseStartLeft = evt.clientX;
-            var mouseStartTop = evt.clientY;
+            var origin = readPosition($element);
+            var startX = evt.clientX;
+            var startY = evt.clientY;
+            var cursor = $hook.style.cursor;
 
-            // Handler call on each `mousemove` event.
-            function handleMove(moveEvt) {
-                var mouseLeft = moveEvt.clientX;
-                var mouseTop = moveEvt.clientY;
-
-                var deltaLeft = mouseLeft - mouseStartLeft;
-                var deltaTop = mouseTop - mouseStartTop;
-
-                // Calculate new position on X and Y axis.
-                $element.style.left = (left + deltaLeft) + 'px';
-                $element.style.top = (top + deltaTop) + 'px';
+            function move(moveEvt) {
+                if (moveEvt.pointerId !== evt.pointerId) {
+                    return;
+                }
+                $element.style.left = (origin.left + moveEvt.clientX - startX) + 'px';
+                $element.style.top = (origin.top + moveEvt.clientY - startY) + 'px';
             }
 
-            // Handler of `mouseup` event.
             function stop(stopEvt) {
-                parent.removeEventListener('mousemove', handleMove);
-                parent.removeEventListener('mouseup', stop);
-
-                // Restore cursor to auto mode.
-                stopEvt.target.style.cursor = 'auto';
+                if (stopEvt.pointerId !== evt.pointerId) {
+                    return;
+                }
+                $document.removeEventListener('pointermove', move);
+                $document.removeEventListener('pointerup', stop);
+                $document.removeEventListener('pointercancel', stop);
+                $hook.style.cursor = cursor;
             }
 
-            parent.addEventListener('mousemove', handleMove);
-            parent.addEventListener('mouseup', stop);
+            // Keep receiving moves even when the pointer leaves the element.
+            if (typeof $hook.setPointerCapture === 'function') {
+                try {
+                    $hook.setPointerCapture(evt.pointerId);
+                } catch (error) {
+                    // Pointer already released; listeners below still work.
+                }
+            }
 
-            // Update cursor above moving element.
-            evt.target.style.cursor = 'move';
+            $document.addEventListener('pointermove', move);
+            $document.addEventListener('pointerup', stop);
+            $document.addEventListener('pointercancel', stop);
+            $hook.style.cursor = 'move';
+            evt.preventDefault();
+        }
 
-            loadPosition();
-        });
+        $hook.addEventListener('pointerdown', start);
+
+        return {
+            destroy: function () {
+                $hook.removeEventListener('pointerdown', start);
+                $hook.style.touchAction = '';
+            }
+        };
     }
 
-    // Exports `MoveMaster`.
-
-    if (typeof root.define === 'function' && root.define.amd) {
-        // Support AMD style.
-        root.define('MoveMaster', [], MoveMaster);
-    } else if (typeof root.module === 'object' && module.exports) {
-        // Support node.js style
-        root.module.exports = MoveMaster;
-    } else {
-        // Simple add global object.
-        root.MoveMaster = MoveMaster;
-    }
-
-    // If someone don't like if module returns nothing.
     return MoveMaster;
-
-}(window));
+}));

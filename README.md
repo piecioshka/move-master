@@ -29,26 +29,29 @@ var logo = document.querySelector('#logo');
 Next, run that one line, to enable logo moving:
 
 ```javascript
-const MoveMaster = require('move-master');
+const MoveMaster = require('move-master'); // or: import MoveMaster from 'move-master';
 
-MoveMaster({
+const instance = MoveMaster({
     target: /* HTMLElement */ logo,
-    options: document.body,
-    hook:  /* HTMLElement */ button
+    hook: /* HTMLElement */ button // optional
 });
+
+// Later, to turn moving off:
+instance.destroy();
 ```
 
-To enable moving on selected HTMLElement.
+With a `<script>` tag the function is available as `window.MoveMaster`. Moving works with a mouse, a pen and a finger (Pointer Events), also when the pointer leaves the element. Requiring the package on the server (SSR) is safe.
 
 ## API
 
-In settings:
+`MoveMaster(options)` returns `{ destroy() }`.
 
-- `target` - HTMLElement which will be moved
-- `parent` - HTMLElement of parent element, which will be calculate position.
-  - Default `document.body`.
-- `hook` - HTMLElement of another element near moved object.
-  - Default `null`.
+Options:
+
+- `target` - HTMLElement which will be moved.
+- `hook` - HTMLElement to grab (e.g. a title bar).
+  - Default: `target`.
+- `parent` - ignored since version 3 (moves are tracked on the whole document), accepted for compatibility.
 
 ## License
 
